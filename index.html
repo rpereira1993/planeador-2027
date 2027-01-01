@@ -188,12 +188,13 @@ function normaliza(n){
     validades:arr(n.validades),
     contatos:arr(n.contatos).map(x=>({id:x.id||uid(),nome:String(x.nome||''),ig:String(x.ig||''),data:x.data||T,nota:String(x.nota||'')})),
     perfil:(n.perfil&&typeof n.perfil==='object')?n.perfil:{},
+    agendaIcs:arr(n.agendaIcs),
     seeded:!!n.seeded,
     migr:(n.migr&&typeof n.migr==='object')?n.migr:{},
     stats:[]
   };
 }
-const VAZIO=()=>({tasks:[],events:[],goals:[],counters:[],posts:[],projects:[],money:[],diary:{},birthdays:[],notas:{},ack:{},notif:{},budgets:{},validades:[],seeded:false,stats:[],contatos:[],perfil:{}});
+const VAZIO=()=>({tasks:[],events:[],goals:[],counters:[],posts:[],projects:[],money:[],diary:{},birthdays:[],notas:{},ack:{},notif:{},budgets:{},validades:[],seeded:false,stats:[],contatos:[],perfil:{},agendaIcs:[]});
 function load(){
   let s=null;
   for(const k of [KEY,KEYV3,KEY2,OLD]){ if(s) break; try{s=JSON.parse(localStorage.getItem(k))}catch(e){s=null} }
@@ -289,6 +290,35 @@ function blocoBemEstar(){
     <textarea id="diario-texto" data-act="diarioTexto" placeholder="O que correu bem hoje? O que queres fazer amanhã?">${esc(hoje.text||'')}</textarea></div>
   <div class="card"><h2>Registos anteriores</h2>${ultimos.length?ultimos.map(d=>`<div class="item"><div class="t"><b>${fmt(d)}</b> ${S.diary[d].mood?HUMOR[S.diary[d].mood-1]:''}<div class="d">${esc((S.diary[d].text||'').slice(0,140))}</div></div></div>`).join(''):'<div class="empty">Ainda sem registos.</div>'}</div>`;
 }
+
+/* ===== agenda Google (ficheiro .ics importado) ===== */
+function parseICS(txt){
+  const linhas=txt.replace(/\r\n[ \t]/g,'').replace(/\r/g,'').split('\n');
+  const out=[]; let ev=null;
+  const dataDe=v=>{
+    const m=v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
+    if(!m) return null;
+    if(m[4]&&m[7]){ const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6])); return {date:ymd(d), time:pad(d.getHours())+':'+pad(d.getMinutes())}; }
+    return {date:m[1]+'-'+m[2]+'-'+m[3], time:m[4]?m[4]+':'+m[5]:''};
+  };
+  for(const l of linhas){
+    if(l==='BEGIN:VEVENT'){ev={};continue;}
+    if(l==='END:VEVENT'){ if(ev&&ev.ds){ const s=dataDe(ev.ds); if(s) out.push({id:uid(),title:ev.sum||'Evento',date:s.date,time:s.time}); } ev=null; continue; }
+    if(!ev) continue;
+    const i=l.indexOf(':'); if(i<0) continue;
+    const chave=l.slice(0,i).split(';')[0], valor=l.slice(i+1);
+    if(chave==='DTSTART') ev.ds=valor.trim();
+    else if(chave==='SUMMARY') ev.sum=valor.replace(/\\,/g,',').replace(/\\;/g,';').replace(/\\n/gi,' ');
+  }
+  return out.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+}
+function blocoImportarAgenda(){
+  const n=(S.agendaIcs||[]).length;
+  return `<div class="card"><h2>Agenda Google</h2>
+    <p class="sub">Exporta a agenda no Google Calendar (Definições → Importar e exportar → Exportar). Vai gerar um ficheiro .zip: extrai-o e escolhe aqui o ficheiro .ics da agenda da Marlene. Os nomes dos menus podem variar. As marcações aparecem na Agenda e no Início. Estes dados ficam só neste telemóvel. Para atualizar, exporta e importa de novo.</p>
+    <div class="row"><input type="file" accept=".ics,text/calendar" data-act="importIcs"><span class="d">${n} evento(s) importado(s)</span>${n?'<button class="g danger" data-act="limparIcs">Remover importados</button>':''}</div></div>`;
+}
+const eventosExternos=(d)=>(S.agendaIcs||[]).filter(e=>e.date===d).map(e=>({...e,sector:'trabalho',external:true,id:'ext-'+e.id}));
 
 /* ===== avisos ===== */
 function gastoMes(cat,mes){
@@ -533,7 +563,7 @@ const V={
 inicio(){
   const h=hora(), sd=h<12?'Bom dia':h<19?'Boa tarde':'Boa noite';
   const tarefas=S.tasks.filter(t=>!t.done&&t.due&&t.due<=T).sort(porTarefa);
-  const evs=S.events.filter(e=>e.date===T).sort(porHora);
+  const evs=[...S.events.filter(e=>e.date===T),...eventosExternos(T)].sort(porHora);
   const posts=S.posts.filter(p=>p.date===T).sort(porHora);
   const aniv=S.birthdays.map(b=>({...b,prox:proximo(b)})).filter(b=>diasAte(b.prox)<=30).sort((a,b)=>a.prox.localeCompare(b.prox));
   const pagar=S.money.filter(m=>m.type==='saida'&&!m.paid&&m.date<=addDays(T,7)).sort(porData).slice(0,5);
@@ -587,16 +617,17 @@ agenda(){
   const base=addDays(T,semana*7);
   const dias=[0,1,2,3,4,5,6].map(i=>addDays(base,i));
   const cols=dias.map(d=>{
-    const evs=S.events.filter(e=>e.date===d).sort(porHora);
+    const evs=[...S.events.filter(e=>e.date===d),...eventosExternos(d)].sort(porHora);
     const ps=S.posts.filter(p=>p.date===d).sort(porHora);
     const an=aniversariosEm(d);
     return `<div class="card day${d===T?' hoje':''}"><h2 style="font-size:17px">${fmtDia(d)}${d===T?' · hoje':''}</h2>
       ${an.map(b=>`<div class="item"><div class="t">🎂 ${esc(b.name)}</div></div>`).join('')}
-      ${evs.map(e=>`<div class="item"><div class="t"><b>${esc(e.time||'Dia todo')}</b> ${esc(e.title)} ${sTag(e.sector)}</div><button class="g" data-act="delEvento" data-id="${e.id}" aria-label="Apagar">✕</button></div>`).join('')}
+      ${evs.map(e=>`<div class="item"><div class="t"><b>${esc(e.time||'Dia todo')}</b> ${esc(e.title)} ${e.external?'<span class="tag">Google</span>':sTag(e.sector)}</div>${e.external?'':`<button class="g" data-act="delEvento" data-id="${e.id}" aria-label="Apagar">✕</button>`}</div>`).join('')}
       ${ps.map(p=>`<div class="item"><div class="t"><b>${esc(p.time||'')}</b> 📱 ${FORMATOS[p.format]||''}: ${esc(p.topic)}</div></div>`).join('')}
       ${!evs.length&&!ps.length&&!an.length?'<div class="empty">Livre.</div>':''}</div>`;
   }).join('');
   return `
+  ${blocoImportarAgenda()}
   <div class="row" style="justify-content:space-between"><button class="g" data-act="semana" data-v="prev">← Anterior</button><button class="g" data-act="semana" data-v="hoje">Hoje</button><button class="g" data-act="semana" data-v="next">Seguinte →</button></div>
   <div class="card" style="margin-top:14px"><h2>Novo compromisso</h2>
     <div class="row"><input type="text" id="evento-titulo" placeholder="Título"><input type="date" id="evento-data" value="${T}"><input type="time" id="evento-hora">
@@ -795,6 +826,7 @@ document.addEventListener('click',e=>{
   else if(a==='addContacto'){const nome=val('ct-nome'); if(!nome) return; S.contatos.push({id:uid(),nome:nome,ig:val('ct-ig').replace(/^@/,''),data:val('ct-data')||T,nota:val('ct-nota')});}
   else if(a==='delContacto'){S.contatos=S.contatos.filter(x=>x.id!==id);}
   else if(a==='irTrabalho'){view='trabalho'; try{history.replaceState(null,'','#trabalho')}catch(_){} window.scrollTo(0,0);}
+  else if(a==='limparIcs'){S.agendaIcs=[];}
   else if(a==='editar'){editando={k:b.dataset.k,id:b.dataset.id}; setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),50);}
   else if(a==='guardarEdicao'){guardarEdicao();}
   else if(a==='cancelarEdicao'){editando=null;}
@@ -824,6 +856,7 @@ document.addEventListener('change',e=>{
     const x=S.tasks.find(x=>x.id===t.dataset.id);
     if(x){x.done=t.checked; x.doneAt=x.done?T:''; if(x.done&&x.rec){S.tasks.push({...x,id:uid(),done:false,due:x.rec==='mensal'?somaMes(x.due||T):addDays(x.due||T,x.rec==='diaria'?1:7)});}}
   }
+  else if(a==='importIcs'){ const f=t.files[0]; if(!f) return; const rd=new FileReader(); rd.onload=()=>{ S.agendaIcs=parseICS(String(rd.result)); save(); render(); }; rd.readAsText(f); return; }
   else if(a==='perfilIG'){S.perfil=Object.assign({},S.perfil,{ig:t.value.trim()});}
   else if(a==='progresso'){const g=S.goals.find(x=>x.id===t.dataset.id); if(g) g.current=+t.value;}
   else if(a==='postEstado'){const p=S.posts.find(x=>x.id===t.dataset.id); if(p) p.status=t.value;}
