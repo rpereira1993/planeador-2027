@@ -186,12 +186,14 @@ function normaliza(n){
     notif:(n.notif&&typeof n.notif==='object')?n.notif:{},
     budgets:(n.budgets&&typeof n.budgets==='object')?n.budgets:{},
     validades:arr(n.validades),
+    contatos:arr(n.contatos).map(x=>({id:x.id||uid(),nome:String(x.nome||''),ig:String(x.ig||''),data:x.data||T,nota:String(x.nota||'')})),
+    perfil:(n.perfil&&typeof n.perfil==='object')?n.perfil:{},
     seeded:!!n.seeded,
     migr:(n.migr&&typeof n.migr==='object')?n.migr:{},
     stats:[]
   };
 }
-const VAZIO=()=>({tasks:[],events:[],goals:[],counters:[],posts:[],projects:[],money:[],diary:{},birthdays:[],notas:{},ack:{},notif:{},budgets:{},validades:[],seeded:false,stats:[]});
+const VAZIO=()=>({tasks:[],events:[],goals:[],counters:[],posts:[],projects:[],money:[],diary:{},birthdays:[],notas:{},ack:{},notif:{},budgets:{},validades:[],seeded:false,stats:[],contatos:[],perfil:{}});
 function load(){
   let s=null;
   for(const k of [KEY,KEYV3,KEY2,OLD]){ if(s) break; try{s=JSON.parse(localStorage.getItem(k))}catch(e){s=null} }
@@ -202,6 +204,7 @@ function load(){
       if(!r.counters.length) r.counters.push({id:uid(),...CNT_PRESETS.agua,log:{}});
       r.seeded=true;
     }
+    if(!r.migr.contatos){ r.counters.push({id:uid(),title:'Novos contactos (trabalho)',unit:'contactos',target:15,reminder:'',fonte:'contatos',log:{}}); r.counters.push({id:uid(),title:'Story do dia (redes sociais)',unit:'story',target:1,reminder:'',log:{}}); r.migr.contatos=true; }
     return r;
   }catch(e){return normaliza(VAZIO())}
 }
@@ -215,6 +218,7 @@ const proximo=b=>{const y=+T.slice(0,4);let d=`${y}-${b.month}-${b.day}`;if(d<T)
 const aniversariosEm=d=>S.birthdays.filter(b=>`${b.month}-${b.day}`===d.slice(5));
 
 /* ===== contadores (água, leitura, exercício…) ===== */
+function syncContadores(){ S.counters.forEach(c=>{ if(c.fonte==='contatos'){ const L={}; S.contatos.forEach(x=>{ if(x.data) L[x.data]=(L[x.data]||0)+1; }); c.log=L; } }); }
 const cHoje=c=>c.log[T]||0;
 const metOn=(c,d)=>(c.log[d]||0)>=c.target;
 function streakC(c){let n=0,d=metOn(c,T)?T:addDays(T,-1);while(metOn(c,d)){n++;d=addDays(d,-1)}return n}
@@ -223,7 +227,17 @@ function statsC(c){
   const soma=dias.reduce((s,d)=>s+(c.log[d]||0),0);
   return {media:soma/30,pct:Math.round(dias.filter(d=>metOn(c,d)).length/30*100),streak:streakC(c)};
 }
+function widgetContatos(c){
+  const n=cHoje(c), p=Math.min(100,Math.round(n/c.target*100));
+  const nomes=S.contatos.filter(x=>x.data===T).map(x=>esc(x.nome)).join(', ');
+  return `<div class="cnt${n>=c.target?' ok':''}">
+    <div class="row" style="justify-content:space-between"><b>${esc(c.title)}</b><span>${n} / ${c.target} ${esc(c.unit)}</span></div>
+    <div class="bar"><i style="width:${p}%"></i></div>
+    <div class="d">${nomes||'Ainda sem contactos hoje.'}</div>
+    <div class="row"><button class="p" data-act="irTrabalho">Adicionar contacto</button></div></div>`;
+}
 function widgetC(c){
+  if(c.fonte==='contatos') return widgetContatos(c);
   const n=cHoje(c), p=Math.min(100,Math.round(n/c.target*100));
   return `<div class="cnt${n>=c.target?' ok':''}">
     <div class="row" style="justify-content:space-between"><b>${esc(c.title)}</b><span>${n} / ${c.target} ${esc(c.unit)}</span></div>
@@ -440,6 +454,24 @@ function blocoValidades(){
     <div style="margin-top:10px">${lst.length?lst.map(v=>{const d=diasAte(v.date);return `<div class="item"><div class="t"><b>${esc(v.name)}</b><div class="d">${fmt(v.date)} · ${d<0?'EXPIRADO':d===0?'expira hoje':'faltam '+d+' dias'}</div></div><button class="g" data-act="delVal" data-id="${v.id}" aria-label="Apagar">✕</button></div>`}).join(''):'<div class="empty">Sem documentos registados.</div>'}</div></div>`;
 }
 
+function blocoPerfilIG(){
+  const ig=(S.perfil&&S.perfil.ig)||'';
+  const h=ig.replace(/^@/,'');
+  return `<div class="card"><h2>Perfil de Instagram</h2>
+    <div class="row"><input type="text" id="perfil-ig" data-act="perfilIG" value="${esc(ig)}" placeholder="@utilizador"></div>
+    ${h?`<p class="sub" style="margin-top:8px"><a href="https://www.instagram.com/${esc(h)}/" target="_blank" rel="noopener">Abrir @${esc(h)} no Instagram</a></p>`:'<p class="empty">Escreve o @ do perfil para o teres sempre à mão.</p>'}
+  </div>`;
+}
+function blocoContatos(){
+  const hojeLst=S.contatos.filter(x=>x.data===T);
+  const grupos={};
+  S.contatos.slice().sort((a,b)=>(b.data||'').localeCompare(a.data||'')).forEach(x=>{(grupos[x.data]=grupos[x.data]||[]).push(x)});
+  const dias=Object.keys(grupos);
+  return `<div class="card"><h2>Contactos (recrutamento)</h2>
+    <p class="sub">Hoje: ${hojeLst.length} registado(s). Cada contacto que registares conta no contador de hoje.</p>
+    <div class="row"><input type="text" id="ct-nome" placeholder="Nome"><input type="text" id="ct-ig" placeholder="@Instagram (opcional)"><input type="date" id="ct-data" value="${T}"><input type="text" id="ct-nota" placeholder="Nota (opcional)"><button class="p" data-act="addContacto">Guardar</button></div>
+    <div style="margin-top:10px">${dias.length?dias.map(d=>`<h3 style="margin-top:12px">${fmt(d)} · ${grupos[d].length}</h3>${grupos[d].map(x=>`<div class="item"><div class="t"><b>${esc(x.nome)}</b>${x.ig?` <span class="d">@${esc(x.ig.replace(/^@/,''))}</span>`:''}${x.nota?`<div class="d">${esc(x.nota)}</div>`:''}</div><button class="g" data-act="delContacto" data-id="${x.id}" aria-label="Apagar">✕</button></div>`).join('')}`).join(''):'<div class="empty">Ainda sem contactos registados.</div>'}</div></div>`;
+}
 const fv=(n,u)=>u==='€'?eur(n):(String(n)+(u?' '+esc(u):''));
 function blocoFichaMargarida(){ return ''; }
 function blocoPerfil(){ return ''; }
@@ -531,7 +563,7 @@ graficos(){return blocoGraficos()},
 margarida(){return blocoFichaMargarida()+setor('margarida')+blocoValidades()},
 vida(){return setor('vida')+blocoContadores()+blocoBemEstar()},
 financas(){return setor('financas')+blocoFinancas()},
-trabalho(){return setor('trabalho')+blocoProjetos()+blocoConteudo()},
+trabalho(){return blocoPerfilIG()+blocoContatos()+setor('trabalho')+blocoProjetos()+blocoConteudo()},
 aniversarios(){
   const lst=S.birthdays.map(b=>({...b,prox:proximo(b)})).sort((a,b)=>a.prox.localeCompare(b.prox));
   return `
@@ -686,6 +718,7 @@ function decorarEditar(){
 }
 
 function render(){
+  syncContadores();
   document.getElementById('nav').innerHTML=VIEWS.map(([k,l])=>`<button class="${view===k?'on':''}" data-view="${k}">${l}</button>`).join('');
   const av=avisosList();
   notificar(av);
@@ -757,6 +790,9 @@ document.addEventListener('click',e=>{
     try{Notification.requestPermission().then(()=>render()).catch(()=>{});}catch(_){}
     return;
   }
+  else if(a==='addContacto'){const nome=val('ct-nome'); if(!nome) return; S.contatos.push({id:uid(),nome:nome,ig:val('ct-ig').replace(/^@/,''),data:val('ct-data')||T,nota:val('ct-nota')});}
+  else if(a==='delContacto'){S.contatos=S.contatos.filter(x=>x.id!==id);}
+  else if(a==='irTrabalho'){view='trabalho'; try{history.replaceState(null,'','#trabalho')}catch(_){} window.scrollTo(0,0);}
   else if(a==='editar'){editando={k:b.dataset.k,id:b.dataset.id}; window.scrollTo(0,0);}
   else if(a==='guardarEdicao'){guardarEdicao();}
   else if(a==='cancelarEdicao'){editando=null;}
@@ -786,6 +822,7 @@ document.addEventListener('change',e=>{
     const x=S.tasks.find(x=>x.id===t.dataset.id);
     if(x){x.done=t.checked; x.doneAt=x.done?T:''; if(x.done&&x.rec){S.tasks.push({...x,id:uid(),done:false,due:addDays(x.due||T,x.rec==='diaria'?1:7)});}}
   }
+  else if(a==='perfilIG'){S.perfil=Object.assign({},S.perfil,{ig:t.value.trim()});}
   else if(a==='progresso'){const g=S.goals.find(x=>x.id===t.dataset.id); if(g) g.current=+t.value;}
   else if(a==='postEstado'){const p=S.posts.find(x=>x.id===t.dataset.id); if(p) p.status=t.value;}
   else if(a==='projEstado'){const p=S.projects.find(x=>x.id===t.dataset.id); if(p) p.status=t.value;}
