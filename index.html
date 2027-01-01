@@ -150,7 +150,7 @@ const GOAL_PRESETS={
   poupanca:{title:'Poupar 2000 €',unit:'€',target:2000,sector:'financas'},
 };
 const GOAL_PRESET_LBL={'':'Escolher modelo…',livros:'Ler 12 livros',paginas:'Ler 3000 páginas em 2027',poupanca:'Poupar 2000 €'};
-const VIEWS=[['inicio','Início'],['casa','Casa'],['trabalho','Trabalho'],['margarida','Filhos'],['vida','Vida Pessoal'],['financas','Finanças'],['aniversarios','Aniversários'],['agenda','Agenda'],['metas','Metas'],['graficos','Gráficos'],['backup','Backup']];
+const VIEWS=[['inicio','Início'],['casa','Casa'],['trabalho','Trabalho'],['margarida','Família'],['vida','Vida Pessoal'],['financas','Finanças'],['aniversarios','Aniversários'],['agenda','Agenda'],['metas','Metas'],['graficos','Gráficos'],['backup','Backup']];
 
 const sTag=k=>`<span class="tag" style="background:${SETORES[k].cor}">${SETORES[k].icon} ${SETORES[k].nome}</span>`;
 const prio=p=>p&&p!=='media'?`<span class="tag pr-${p}">${PRIOS[p]}</span>`:'';
@@ -215,6 +215,7 @@ function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 let view=VIEWS.some(v=>v[0]===location.hash.slice(1))?location.hash.slice(1):'inicio';
 let semana=0,postFiltro='todos',finMes=T.slice(0,7),resetStage=0;
 const proximo=b=>{const y=+T.slice(0,4);let d=`${y}-${b.month}-${b.day}`;if(d<T)d=`${y+1}-${b.month}-${b.day}`;return d};
+function somaMes(s){const d=new Date(s+'T12:00'); d.setMonth(d.getMonth()+1); return ymd(d);}
 const aniversariosEm=d=>S.birthdays.filter(b=>`${b.month}-${b.day}`===d.slice(5));
 
 /* ===== contadores (água, leitura, exercício…) ===== */
@@ -284,8 +285,6 @@ function blocoBemEstar(){
   const ultimos=Object.keys(S.diary).sort().reverse().slice(0,14);
   const humor=hoje.mood||0;
   return `
-  <div class="card"><h2>Como te sentes hoje?</h2>
-    <div class="row">${HUMOR.map((e,i)=>`<button class="humor${humor===i+1?' on':''}" data-act="humor" data-v="${i+1}">${e}</button>`).join('')}</div></div>
   <div class="card"><h2>Diário de hoje</h2>
     <textarea id="diario-texto" data-act="diarioTexto" placeholder="O que correu bem hoje? O que queres fazer amanhã?">${esc(hoje.text||'')}</textarea></div>
   <div class="card"><h2>Registos anteriores</h2>${ultimos.length?ultimos.map(d=>`<div class="item"><div class="t"><b>${fmt(d)}</b> ${S.diary[d].mood?HUMOR[S.diary[d].mood-1]:''}<div class="d">${esc((S.diary[d].text||'').slice(0,140))}</div></div></div>`).join(''):'<div class="empty">Ainda sem registos.</div>'}</div>`;
@@ -343,7 +342,7 @@ function lista(its){
   return its.map(t=>{const s=SETORES[t.sector];return `<div class="item${t.done?' done':''}">
     <input type="checkbox" class="sq" data-act="tarefaFeita" data-id="${t.id}" aria-label="Feita" ${t.done?'checked':''}>
     <div class="t">${esc(t.title)} ${prio(t.prio)} ${t.hora?`<span class="tag">⏰ ${t.hora}</span>`:''}
-      <div class="d">${s.icon} ${s.nome} · ${s.subs[t.sub]||''}${t.due?' · até '+fmt(t.due):''}${t.extra?(t.sector==='financas'?' · '+eur(t.extra):' · '+esc(t.extra)):''}${t.rec?' · '+(t.rec==='diaria'?'todos os dias':'todas as semanas'):''}</div></div>
+      <div class="d">${s.icon} ${s.nome}${t.due?' · até '+fmt(t.due):''}${t.extra?(t.sector==='financas'?' · '+eur(t.extra):' · '+esc(t.extra)):''}${t.rec?' · '+({diaria:'todos os dias',semanal:'todas as semanas',mensal:'todos os meses'}[t.rec]):''}</div></div>
     <button class="g" data-act="delTarefa" data-id="${t.id}" aria-label="Apagar">✕</button></div>`}).join('');
 }
 function formTarefa(k){
@@ -354,7 +353,7 @@ function formTarefa(k){
       <select id="t-${k}-prio">${opts(PRIOS,'media')}</select>
       <input type="date" id="t-${k}-data" value="${T}">
       <input type="time" id="t-${k}-hora">
-      <select id="t-${k}-rec"><option value="">Não repete</option><option value="diaria">Todos os dias</option><option value="semanal">Todas as semanas</option></select>
+      <select id="t-${k}-rec"><option value="">Não repete</option><option value="diaria">Todos os dias</option><option value="semanal">Todas as semanas</option><option value="mensal">Todos os meses</option></select>
       ${s.extra?`<input type="${k==='financas'?'number':'text'}" id="t-${k}-extra" ${k==='financas'?'step="0.01" min="0"':''} placeholder="${s.extra}">`:''}
       <button class="p" data-act="addTarefa" data-sec="${k}">Guardar</button></div></div>`;
 }
@@ -505,14 +504,17 @@ function baldes(){
   });
 }
 function blocoGraficos(){
+  const csC=S.counters.filter(c=>c.fonte==='contatos');
+  if(!csC.length) return '<div class="card"><h2>Gráficos</h2><div class="empty">Ainda não há contador de contactos. Ele aparece no Início.</div></div>';
+  if(!csC.some(c=>'cnt:'+c.id===metrica)) metrica='cnt:'+csC[0].id;
   const bs=baldes().map(b=>({l:b.l,v:b.dias.reduce((s,d)=>s+valorDia(d),0)}));
   const max=Math.max(1,...bs.map(b=>b.v));
   const total=bs.reduce((s,b)=>s+b.v,0);
   const media=total/bs.length;
   const dinheiro=metrica==='gastos'||metrica==='entradas';
   const f=v=>dinheiro?eur(v):(Number.isInteger(v)?String(v):v.toFixed(1));
-  const opcoes={tarefas:'Tarefas feitas',posts:'Conteúdos publicados',gastos:'Gastos (€)',entradas:'Entradas (€)'};
-  S.counters.forEach(c=>{opcoes['cnt:'+c.id]='Contador · '+c.title;});
+  const opcoes={};
+  csC.forEach(c=>{opcoes['cnt:'+c.id]=c.title;});
   const unidade={dia:'por dia',semana:'por semana',mes:'por mês',ano:'por ano'}[periodo];
   const titulo={dia:'Dia a dia · últimos 30 dias',semana:'Semana a semana · últimas 12 semanas',mes:'Mês a mês · últimos 12 meses',ano:'Ano a ano · 2026 e 2027'}[periodo];
   return `
@@ -560,8 +562,8 @@ inicio(){
 },
 casa(){return setor('casa')},
 graficos(){return blocoGraficos()},
-margarida(){return blocoFichaMargarida()+setor('margarida')+blocoValidades()},
-vida(){return setor('vida')+blocoContadores()+blocoBemEstar()},
+margarida(){return bloqueNotas('margarida')+blocoValidades()},
+vida(){return blocoBemEstar()},
 financas(){return setor('financas')+blocoFinancas()},
 trabalho(){return blocoPerfilIG()+blocoContatos()+setor('trabalho')+blocoProjetos()+blocoConteudo()},
 aniversarios(){
@@ -671,7 +673,7 @@ function campoHTML(t,f,it){
     case 'sector': return sel(sectorOpts);
     case 'sub': return `<select ${id}>${opts(SETORES[it.sector].subs,v)}</select>`;
     case 'prio': return sel(PRIOS);
-    case 'rec': return sel({'':'Não repete',diaria:'Todos os dias',semanal:'Todas as semanas'});
+    case 'rec': return sel({'':'Não repete',diaria:'Todos os dias',semanal:'Todas as semanas',mensal:'Todos os meses'});
     case 'kind': return sel(TIPOS_EV);
     case 'format': return sel(FORMATOS);
     case 'status': return sel(ESTADOS_POST);
@@ -724,7 +726,7 @@ function render(){
   notificar(av);
   const pendentes=av.filter(a=>!S.ack[a.k]);
   const painel=pendentes.length?`<div class="card avisos"><h2>🔔 Avisos (${pendentes.length})</h2>${pendentes.map(a=>`<div class="item"><div class="t">${a.ic} ${esc(a.txt)}</div><button class="g" data-act="ack" data-k="${esc(a.k)}">OK</button></div>`).join('')}</div>`:'';
-  document.getElementById('main').innerHTML=painel+editorHTML()+V[view]();
+  document.getElementById('main').innerHTML=painel+V[view]()+editorHTML();
   decorarEditar();
 }
 
@@ -793,7 +795,7 @@ document.addEventListener('click',e=>{
   else if(a==='addContacto'){const nome=val('ct-nome'); if(!nome) return; S.contatos.push({id:uid(),nome:nome,ig:val('ct-ig').replace(/^@/,''),data:val('ct-data')||T,nota:val('ct-nota')});}
   else if(a==='delContacto'){S.contatos=S.contatos.filter(x=>x.id!==id);}
   else if(a==='irTrabalho'){view='trabalho'; try{history.replaceState(null,'','#trabalho')}catch(_){} window.scrollTo(0,0);}
-  else if(a==='editar'){editando={k:b.dataset.k,id:b.dataset.id}; window.scrollTo(0,0);}
+  else if(a==='editar'){editando={k:b.dataset.k,id:b.dataset.id}; setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),50);}
   else if(a==='guardarEdicao'){guardarEdicao();}
   else if(a==='cancelarEdicao'){editando=null;}
   else if(a==='periodo'){periodo=b.dataset.v;}
@@ -820,7 +822,7 @@ document.addEventListener('change',e=>{
   if(a==='presetMeta'){const p=GOAL_PRESETS[t.value]; if(p){document.getElementById('meta-titulo').value=p.title;document.getElementById('meta-unidade').value=p.unit;document.getElementById('meta-tipo').value=p.unit==='€'?'valor':'qtd';document.getElementById('meta-alvo').value=p.target;document.getElementById('meta-sector').value=p.sector;} return;}
   if(a==='tarefaFeita'){
     const x=S.tasks.find(x=>x.id===t.dataset.id);
-    if(x){x.done=t.checked; x.doneAt=x.done?T:''; if(x.done&&x.rec){S.tasks.push({...x,id:uid(),done:false,due:addDays(x.due||T,x.rec==='diaria'?1:7)});}}
+    if(x){x.done=t.checked; x.doneAt=x.done?T:''; if(x.done&&x.rec){S.tasks.push({...x,id:uid(),done:false,due:x.rec==='mensal'?somaMes(x.due||T):addDays(x.due||T,x.rec==='diaria'?1:7)});}}
   }
   else if(a==='perfilIG'){S.perfil=Object.assign({},S.perfil,{ig:t.value.trim()});}
   else if(a==='progresso'){const g=S.goals.find(x=>x.id===t.dataset.id); if(g) g.current=+t.value;}
